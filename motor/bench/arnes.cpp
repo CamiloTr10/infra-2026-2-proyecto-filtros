@@ -15,28 +15,17 @@
 #include <string>
 #include <vector>
 
-namespace {
-
-Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial) {
-    if (filtro == "gris") return secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
-    if (filtro == "caja") return secuencial ? caja_secuencial(entrada) : caja_paralelo(entrada);
-    if (filtro == "gaussiano") {
-        return secuencial ? gaussiano_secuencial(entrada) : gaussiano_paralelo(entrada);
-    }
-    if (filtro == "sobel") return secuencial ? sobel_secuencial(entrada) : sobel_paralelo(entrada);
-    if (filtro == "otsu") return secuencial ? otsu_secuencial(entrada) : otsu_paralelo(entrada);
-    throw std::runtime_error("filtro desconocido: " + filtro);
-}
-
-}  // namespace
-
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "uso: arnes <filtro> <imagen> [repeticiones] [--secuencial]"
-                     " [--encabezado]\n";
+        std::cerr << "uso: arnes <filtro|cadena> <imagen> [repeticiones] [--secuencial]"
+                     " [--encabezado]\n"
+                     "  una cadena como gris,gaussiano,sobel,otsu se cronometra completa\n"
+                     "  y queda en el CSV con el nombre \"cadena\"\n";
         return 2;
     }
-    const std::string filtro = argv[1];
+    const std::vector<std::string> filtros = partir_cadena(argv[1]);
+    // Una coma dentro de un valor rompería las columnas del CSV.
+    const std::string filtro = filtros.size() > 1 ? "cadena" : argv[1];
     const std::string ruta = argv[2];
     int repeticiones = 5;
     bool secuencial = false;
@@ -58,13 +47,15 @@ int main(int argc, char** argv) {
 
     try {
         const Imagen entrada = leer(ruta);
+        const std::string motivo = cadena_invalida(filtros, entrada.canales);
+        if (!motivo.empty()) throw std::runtime_error(motivo);
         const int hilos = secuencial ? 1 : omp_get_max_threads();
         if (encabezado) std::cout << "filtro,hilos,repeticion,milisegundos\n";
 
         std::vector<double> medidas;
         for (int r = 1; r <= repeticiones; ++r) {
             const double inicio = omp_get_wtime();
-            const Imagen salida = aplicar(filtro, entrada, secuencial);
+            const Imagen salida = aplicar_cadena(filtros, entrada, secuencial);
             const double ms = (omp_get_wtime() - inicio) * 1000.0;
             // La imagen de salida se usa aquí para que el compilador no
             // pueda eliminar la llamada al filtro.

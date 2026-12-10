@@ -3,6 +3,9 @@
 
 #include "imagen.hpp"
 
+#include <string>
+#include <vector>
+
 // Escala de grises con la ponderación BT.601. Entra un PPM de color y sale
 // un PGM de un canal. Cada píxel de salida depende solo del píxel de entrada
 // en la misma posición.
@@ -27,5 +30,24 @@ Imagen sobel_paralelo(const Imagen& e);
 // histograma y binariza con él.
 Imagen otsu_secuencial(const Imagen& e);
 Imagen otsu_paralelo(const Imagen& e);
+
+// Ecualización del histograma sobre una imagen de un canal: redistribuye
+// las intensidades con el histograma acumulado.
+Imagen ecualizar_secuencial(const Imagen& e);
+Imagen ecualizar_paralelo(const Imagen& e);
+
+// La cadena de filtros. La comparten el motor y el arnés para que lo que se
+// mide sea exactamente lo que el trabajador ejecuta.
+
+// Parte "gris,gaussiano,sobel,otsu" en sus filtros; ignora piezas vacías.
+std::vector<std::string> partir_cadena(const std::string& lista);
+
+// El motivo por el que la cadena no se puede aplicar a una imagen con esos
+// canales, o una cadena vacía si se puede.
+std::string cadena_invalida(const std::vector<std::string>& filtros, int canales);
+
+// Aplica un filtro, o todos los de la cadena en orden.
+Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial);
+Imagen aplicar_cadena(const std::vector<std::string>& filtros, Imagen img, bool secuencial);
 
 #endif
