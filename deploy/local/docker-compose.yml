@@ -1,0 +1,52 @@
+# El servicio completo en una sola orden, desde esta carpeta:
+#
+#   TRABAJADORES=1 docker compose up --build --scale trabajador=1 --abort-on-container-exit --exit-code-from despachador
+#   TRABAJADORES=4 docker compose up --build --scale trabajador=4 --abort-on-container-exit --exit-code-from despachador
+#
+# El despachador genera el lote de 64 imágenes de 1024x1024 si el volumen
+# está vacío, lo reparte, deja las salidas en el volumen y termina. Con
+# --abort-on-container-exit los trabajadores se detienen cuando él termina.
+# TRABAJADORES tiene que coincidir con --scale: solo etiqueta el reporte.
+
+services:
+  trabajador:
+    build:
+      # El contexto es la raíz del repositorio porque la imagen compila el
+      # motor, que vive en motor/.
+      context: ../..
+      dockerfile: trabajador/Dockerfile
+    environment:
+      OMP_NUM_THREADS: "2"
+      PROCESOS_MOTOR: "1"
+    # Cada réplica tiene la misma capacidad que los hilos que usa el motor,
+    # así que el número de réplicas es lo único que cambia entre medidas.
+    cpus: 2
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  despachador:
+    build:
+      context: ../..
+      dockerfile: despachador/Dockerfile
+    environment:
+      URL_TRABAJADOR: "http://trabajador:8000"
+      CONCURRENCIA: "8"
+      FILTROS: "gris,gaussiano,sobel,otsu"
+      IMAGENES: "64"
+      LADO: "1024"
+      ENTORNO: "local"
+      TRABAJADORES: "${TRABAJADORES:-1}"
+    # Solo el despachador monta el almacenamiento: los trabajadores reciben
+    # y devuelven las imágenes por HTTP y no comparten disco.
+    volumes:
+      - lote:/datos
+    depends_on:
+      trabajador:
+        condition: service_healthy
+
+volumes:
+  lote:

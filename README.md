@@ -7,11 +7,38 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Camilo Andrés López Trejos | 202459691 | camilo.trejos@correounivalle.edu.co |
+| Gabriel Burbano | 202459358 | _pendiente_ |
+| David Peña | 202459611 | _pendiente_ |
+| Nicolás González | 202459700 | _pendiente_ |
 
-El informe está en [`docs/`](docs/).
+El informe está en [`docs/`](docs/), empezando por su [índice](docs/README.md).
+
+## Requisitos
+
+Todo se construye y se corre en Linux o en WSL2 con Ubuntu: el Makefile y los
+scripts usan bash. Hace falta `g++` con C++17 y OpenMP, `make`, `python3` y
+Docker con Compose v2. En Windows, el repositorio se clona dentro de WSL; el
+`.gitattributes` fija los finales de línea en LF para que los scripts corran
+aunque se clone desde Windows.
+
+## Correr el servicio completo en local
+
+Una sola orden levanta los trabajadores y el despachador, genera el lote de
+64 imágenes de 1024x1024, lo procesa con la cadena `gris,gaussiano,sobel,otsu`
+y reporta el throughput:
+
+```console
+$ cd deploy/local
+$ TRABAJADORES=1 docker compose up --build --scale trabajador=1 --abort-on-container-exit --exit-code-from despachador
+$ TRABAJADORES=4 docker compose up --build --scale trabajador=4 --abort-on-container-exit --exit-code-from despachador
+$ docker compose down -v
+```
+
+`bash deploy/local/medir.sh` corre los dos escenarios tres veces y añade las
+filas a `mediciones/servicio.csv`. El contrato HTTP del trabajador se prueba
+con `bash trabajador/prueba_contrato.sh` desde la raíz. La arquitectura y el
+contrato están en [docs/01-arquitectura.md](docs/01-arquitectura.md).
 
 ## Qué trae el repositorio
 
@@ -30,8 +57,9 @@ docs/             el informe, en cuatro archivos más el índice
 
 De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
 3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel y el histograma con Otsu están declarados en
-`motor/src/filtros.hpp` y sin implementar.
+gaussiano separable, Sobel, la ecualización del histograma y Otsu están
+declarados en `motor/src/filtros.hpp`. La cadena (partirla, validarla y
+aplicarla) también vive en `filtros.cpp`, compartida por el motor y el arnés.
 
 ## Construir y correr el motor
 
@@ -56,13 +84,18 @@ La cadena del lote es `gris,gaussiano,sobel,otsu`: entra un PPM de color y
 sale un PGM binario. Cada filtro necesita cierto número de canales y entrega
 otro, así que el motor recorre la cadena llevando la cuenta y la rechaza antes
 de aplicar nada cuando un filtro no va a recibir lo que necesita. `gris` pide
-tres canales y devuelve uno; `sobel` y `otsu` piden uno; `caja` y `gaussiano`
-trabajan con cualquiera de los dos.
+tres canales y devuelve uno; `sobel`, `ecualizar` y `otsu` piden uno; `caja`
+y `gaussiano` trabajan con cualquiera de los dos. El motor sale con 0 si
+escribió la imagen, con 1 si la cadena no se puede aplicar o la imagen no se
+puede leer o escribir, y con 2 si la orden está mal formada.
 
 ## Las pruebas
 
+`make test` (o `make pruebas`) compila y corre las pruebas de corrección. Este
+es un extracto de su salida:
+
 ```console
-$ make pruebas
+$ make test
 Salida esperada, calculada aparte:
   ok    gris sobre la imagen de prueba
   ok    caja sobre la imagen de prueba
@@ -111,11 +144,13 @@ gris con 1 hilo: mediana 2.28067 ms sobre 2 corridas
 ```
 
 `bench/medir.sh` recorre 1, 2, 4 y 8 hilos para los filtros que se le pasen y
-deja la tabla completa en `mediciones/motor.csv`:
+añade las filas a `mediciones/motor.csv` (el encabezado solo se escribe si el
+archivo no existe). Una cadena con comas se cronometra completa y queda en el
+CSV como `cadena`; `HILOS` cambia la lista de hilos:
 
 ```console
-$ bash bench/medir.sh /tmp/medicion.ppm gris caja
-escrito ../mediciones/motor.csv con 40 filas
+$ bash bench/medir.sh /tmp/medicion.ppm gaussiano sobel otsu gris,gaussiano,sobel,otsu
+$ HILOS=1 bash bench/medir.sh /tmp/medicion.ppm gris
 ```
 
 ## Convenciones que no cambian

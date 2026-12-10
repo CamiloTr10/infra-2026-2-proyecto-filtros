@@ -10,3 +10,7 @@ motor/arnes
 *.pgm
 !motor/tests/datos/*.ppm
 !motor/tests/datos/*.pgm
+
+# Python y registros temporales del servicio local
+__pycache__/
+deploy/local/registro.txt

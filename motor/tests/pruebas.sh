@@ -73,6 +73,22 @@ for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal"; do
         fallos=$((fallos + 1))
     fi
 done
+queja=$(./motor ecualizar tests/datos/entrada.ppm "$trabajo/x" 2>&1 || true)
+if printf '%s' "$queja" | grep -q "un canal"; then
+    echo "  ok    ecualizar se rechaza antes de aplicar nada"
+else
+    echo "  FALLA ecualizar debería rechazarse: $queja"
+    fallos=$((fallos + 1))
+fi
+
+echo "Cadena completa en el motor y en el arnés:"
+./motor gris,caja tests/datos/entrada.ppm "$trabajo/cadena-motor.pgm"
+./motor gris tests/datos/entrada.ppm "$trabajo/paso1.pgm"
+./motor caja "$trabajo/paso1.pgm" "$trabajo/paso2.pgm"
+revisar "gris,caja en una orden es igual a aplicarlos uno por uno" \
+    ./comparar "$trabajo/cadena-motor.pgm" "$trabajo/paso2.pgm"
+revisar "el arnés acepta la cadena y la registra como \"cadena\"" bash -c \
+    "./arnes gris,caja tests/datos/entrada.ppm 2 2>/dev/null | grep -q '^cadena,'"
 
 echo
 if [ "$fallos" -eq 0 ]; then

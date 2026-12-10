@@ -1,0 +1,6 @@
+# Los scripts corren en bash (WSL, contenedores y Actions): un clon hecho
+# desde Windows con autocrlf los dejaría con CRLF y bash fallaría.
+* text=auto eol=lf
+*.ppm binary
+*.pgm binary
+*.png binary
