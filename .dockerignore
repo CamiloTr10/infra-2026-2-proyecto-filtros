@@ -1,0 +1,15 @@
+.git
+.github
+docs
+mediciones
+deploy
+**/__pycache__
+*.ppm
+*.pgm
+!motor/tests/datos/*.ppm
+!motor/tests/datos/*.pgm
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+*.o
