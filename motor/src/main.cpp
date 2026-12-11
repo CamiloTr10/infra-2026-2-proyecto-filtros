@@ -11,6 +11,8 @@ namespace {
 const char* USO =
     "uso: motor <filtros> <entrada> <salida> [--secuencial]\n"
     "  filtros: lista separada por comas de gris, caja, gaussiano, sobel, ecualizar, otsu\n"
+    "  para comparar tiempos: gaussiano_directo (máscara 5x5) y otsu_compartido\n"
+    "  (histograma compartido con atomic)\n"
     "  ejemplo: motor gris,gaussiano,sobel,otsu entrada.ppm salida.pgm\n";
 
 }  // namespace
