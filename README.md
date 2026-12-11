@@ -7,10 +7,10 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-| Gabriel Esteban Burbano Mora | 202459358 | _pendiente_ |
-| Nicolás González Bolaños | 202459700 | _pendiente_ |
+| Gabriel Esteban Burbano Mora | 202459358 | burbano.gabriel@correounivalle.edu.co |
+| Nicolás González Bolaños | 202459700 | nicolas.gonzalez.bolanos@correounivalle.edu.co |
 | Camilo Andrés López Trejos | 202459691 | camilo.trejos@correounivalle.edu.co |
-| David Santiago Peña Cotamo | 202459611 | _pendiente_ |
+| David Santiago Peña Cotamo | 202459611 | pena.david@correounivalle.edu.co |
 
 El informe está en [`docs/`](docs/), empezando por su [índice](docs/README.md).
 
