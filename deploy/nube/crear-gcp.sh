@@ -65,15 +65,24 @@ echo "== Red VPC"
 # la red "default". La creamos en modo automático: una subred por región.
 gcloud compute networks describe default > /dev/null 2>&1 ||
     gcloud compute networks create default --subnet-mode auto
+# La organización prohíbe IP externas en las VM (compute.vmExternalIpAccess),
+# así que el nodo es privado. Con Private Google Access llega igual a
+# Artifact Registry y a las imágenes del sistema de GKE, sin Cloud NAT.
+gcloud compute networks subnets update default --region "$region" --enable-private-ip-google-access
 
-echo "== Clúster de GKE (zonal, un nodo e2-standard-8; tarda unos 5 minutos)"
+echo "== Clúster de GKE (zonal, un nodo e2-standard-8 privado; tarda unos 5 minutos)"
+# Un intento fallido deja el clúster en estado ERROR: se borra y se crea de nuevo.
+if [ "$(gcloud container clusters describe "$cluster" --zone "$zona" --format='value(status)' 2>/dev/null)" = "ERROR" ]; then
+    gcloud container clusters delete "$cluster" --zone "$zona" --quiet
+fi
 # Un nodo de 8 vCPU alcanza para 3 réplicas de 2 CPU más el despachador. Un
 # clúster zonal no paga la tarifa de gestión dentro del nivel gratuito de GKE.
 gcloud container clusters describe "$cluster" --zone "$zona" > /dev/null 2>&1 ||
     gcloud container clusters create "$cluster" --zone "$zona" \
         --num-nodes 1 --machine-type e2-standard-8 \
         --disk-type pd-balanced --disk-size 30 \
-        --release-channel regular
+        --release-channel regular \
+        --enable-ip-alias --enable-private-nodes
 
 echo "== Escribiendo el proyecto en el flujo de Actions"
 sed -i -e "s/@PROYECTO@/${proyecto}/g" -e "s/@NUMERO_PROYECTO@/${numero}/g" .github/workflows/desplegar.yml
