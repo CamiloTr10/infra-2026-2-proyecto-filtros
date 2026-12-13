@@ -35,8 +35,8 @@ $ TRABAJADORES=4 docker compose up --build --scale trabajador=4 --abort-on-conta
 $ docker compose down -v
 ```
 
-`bash deploy/local/medir.sh` corre los dos escenarios tres veces y añade las
-filas a `mediciones/servicio.csv`. El contrato HTTP del trabajador se prueba
+`bash deploy/local/medir.sh` corre cada escenario una vez de calentamiento y
+cinco veces más, y añade esas cinco filas a `mediciones/servicio.csv`. El contrato HTTP del trabajador se prueba
 con `bash trabajador/prueba_contrato.sh` desde la raíz. La arquitectura y el
 contrato están en [docs/01-arquitectura.md](docs/01-arquitectura.md).
 
@@ -51,15 +51,18 @@ trabajador/       capa HTTP sobre el motor
 despachador/      reparto del lote
 mediciones/       las tablas que alimentan el informe
 deploy/local/     el servicio completo con Docker Compose
-deploy/nube/      los manifiestos del clúster
+deploy/nube/      los manifiestos de GKE y los scripts para crear, medir y apagar
+deploy/sonar/     el análisis de SonarQube que corre en Actions
+.github/workflows/ compilar, probar, analizar, publicar y desplegar
 docs/             el informe, en cuatro archivos más el índice
 ```
 
-De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
-3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel, la ecualización del histograma y Otsu están
-declarados en `motor/src/filtros.hpp`. La cadena (partirla, validarla y
-aplicarla) también vive en `filtros.cpp`, compartida por el motor y el arnés.
+Todos los filtros tienen versión secuencial y paralela: escala de grises,
+desenfoque de caja de 3x3, gaussiano separable (y su forma directa de 5x5,
+`gaussiano_directo`, para comparar), Sobel, ecualización del histograma y
+Otsu (y `otsu_compartido`, con el histograma compartido, para comparar). La
+cadena (partirla, validarla y aplicarla) vive en `filtros.cpp`, compartida por
+el motor y el arnés. El detalle está en [docs/02-motor.md](docs/02-motor.md).
 
 ## Construir y correr el motor
 
@@ -146,12 +149,32 @@ gris con 1 hilo: mediana 2.28067 ms sobre 2 corridas
 `bench/medir.sh` recorre 1, 2, 4 y 8 hilos para los filtros que se le pasen y
 añade las filas a `mediciones/motor.csv` (el encabezado solo se escribe si el
 archivo no existe). Una cadena con comas se cronometra completa y queda en el
-CSV como `cadena`; `HILOS` cambia la lista de hilos:
+CSV como `cadena`; `HILOS` cambia la lista de hilos. Sobel y Otsu necesitan la
+imagen en grises. Desde la raíz del repositorio:
 
 ```console
-$ bash bench/medir.sh /tmp/medicion.ppm gaussiano sobel otsu gris,gaussiano,sobel,otsu
-$ HILOS=1 bash bench/medir.sh /tmp/medicion.ppm gris
+$ ./motor/generar /tmp/medicion.ppm 4096 4096
+$ ./motor/motor gris /tmp/medicion.ppm /tmp/medicion.pgm
+$ bash motor/bench/medir.sh /tmp/medicion.ppm gaussiano gris,gaussiano,sobel,otsu
+$ bash motor/bench/medir.sh /tmp/medicion.pgm sobel otsu otsu_compartido
+$ HILOS=1 bash motor/bench/medir.sh /tmp/medicion.ppm gaussiano_directo
+$ python3 motor/bench/tablas.py
 ```
+
+`tablas.py` imprime por filtro la mediana, el speedup, la eficiencia y la
+fracción de Karp-Flatt, y escribe la gráfica `mediciones/speedup.png`.
+
+## Despliegue en la nube y automatización
+
+El proyecto de Google Cloud y el clúster de GKE se crean con
+`PROYECTO=<id> bash deploy/nube/crear-gcp.sh` (con `gcloud auth login` hecho),
+el throughput se mide con `bash deploy/nube/medir.sh` y el clúster se apaga
+con `PROYECTO=<id> bash deploy/nube/apagar-gcp.sh`.
+Cada push a `main` corre el flujo de Actions: pruebas, contrato HTTP,
+SonarQube, publicación de las dos imágenes con el SHA del commit y despliegue
+con `kubectl rollout status`. La autenticación usa federación de identidades,
+sin llaves en el repositorio. Todo está en
+[docs/03-despliegue.md](docs/03-despliegue.md).
 
 ## Convenciones que no cambian
 
