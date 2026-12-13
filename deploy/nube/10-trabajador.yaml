@@ -1,0 +1,89 @@
+# El trabajador: tres réplicas idénticas detrás de un Service ClusterIP. El
+# reparto lo hace el Service (kube-proxy escoge un pod por conexión), y el
+# despachador solo conoce el nombre trabajador:8000.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trabajador
+  labels:
+    app.kubernetes.io/name: trabajador
+    app.kubernetes.io/part-of: filtros
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trabajador
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trabajador
+        app.kubernetes.io/part-of: filtros
+    spec:
+      # El trabajador no habla con la API de Kubernetes.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: trabajador
+          # El flujo de Actions reemplaza @REGISTRO@ y @ETIQUETA@ por el
+          # repositorio de Artifact Registry y el SHA del commit: nunca latest.
+          image: "@REGISTRO@/trabajador:@ETIQUETA@"
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: OMP_NUM_THREADS
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: OMP_NUM_THREADS }
+            - name: PROCESOS_MOTOR
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: PROCESOS_MOTOR }
+          # Igual que cpus: 2 y mem_limit: 512m en Compose: la réplica es una
+          # unidad fija de cómputo (el motor con 2 hilos sobre 2 CPU). requests
+          # igual a limits deja el pod en QoS Guaranteed, así que el planificador
+          # le reserva esas 2 CPU y nadie se las quita durante la medición.
+          resources:
+            requests:
+              cpu: "2"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # liveness: el proceso HTTP está vivo. readiness: el binario del motor
+          # existe y responde; mientras no, el Service no le manda peticiones.
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trabajador
+  labels:
+    app.kubernetes.io/name: trabajador
+    app.kubernetes.io/part-of: filtros
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: trabajador
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

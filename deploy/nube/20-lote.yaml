@@ -1,0 +1,17 @@
+# El almacenamiento: un disco persistente con entrada/ y salida/. Solo lo
+# monta el despachador, como el volumen lote de Compose. Sobrevive a los Jobs,
+# así que el lote se genera una vez y las corridas siguientes lo reutilizan.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lote
+  labels:
+    app.kubernetes.io/part-of: filtros
+spec:
+  accessModes: ["ReadWriteOnce"]
+  # standard-rwo es la clase por defecto de GKE (disco pd-balanced). 64
+  # imágenes de 1024x1024 son unos 200 MB de entrada y 64 MB de salida.
+  storageClassName: standard-rwo
+  resources:
+    requests:
+      storage: 2Gi

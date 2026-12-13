@@ -1,0 +1,80 @@
+# El despachador como Job: genera el lote si el disco está vacío, lo reparte
+# entre las réplicas por el Service, escribe las salidas y termina. La última
+# línea de su registro es la fila de mediciones/servicio.csv.
+#
+# El pod de un Job no se puede modificar, así que el flujo de Actions y
+# deploy/nube/medir.sh borran el Job anterior antes de crearlo de nuevo.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+  labels:
+    app.kubernetes.io/name: despachador
+    app.kubernetes.io/part-of: filtros
+spec:
+  backoffLimit: 0             # una corrida fallida se revisa, no se repite sola
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: despachador
+        app.kubernetes.io/part-of: filtros
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      # La imagen corre como el usuario 65534; fsGroup le da al disco ese
+      # grupo para que el despachador pueda escribir el lote sin ser root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: despachador
+          image: "@REGISTRO@/despachador:@ETIQUETA@"
+          env:
+            - name: URL_TRABAJADOR
+              value: "http://trabajador:8000"   # el Service, nunca un pod
+            - name: CONCURRENCIA
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: CONCURRENCIA }
+            - name: FILTROS
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: FILTROS }
+            - name: IMAGENES
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: IMAGENES }
+            - name: LADO
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: LADO }
+            - name: ENTORNO
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: ENTORNO }
+            - name: TRABAJADORES
+              valueFrom:
+                configMapKeyRef: { name: parametros, key: TRABAJADORES }
+          # El despachador casi no calcula: lee archivos y espera respuestas.
+          # Le basta un cuarto de CPU, y el límite de 1 evita que le quite CPU
+          # a las réplicas que comparten el nodo.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              ephemeral-storage: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+      volumes:
+        - name: lote
+          persistentVolumeClaim:
+            claimName: lote

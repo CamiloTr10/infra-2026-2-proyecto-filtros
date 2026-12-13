@@ -66,7 +66,7 @@ def esperar_trabajadores():
             with urllib.request.urlopen(URL + "/readyz", timeout=5) as r:
                 if r.status == 200:
                     return
-        except (urllib.error.URLError, OSError):
+        except OSError:  # URLError y los tiempos agotados heredan de OSError
             pass
         if time.monotonic() > limite:
             sys.exit(f"despachador: {URL} no está listo tras {ESPERA_LISTO:.0f} s")
@@ -97,7 +97,7 @@ def procesar(nombre):
             # Un 4xx no mejora reintentando: la imagen o la cadena están mal.
             if e.code < 500 or intento == REINTENTOS:
                 raise RuntimeError(f"{nombre}: HTTP {e.code}: {e.read().decode(errors='replace').strip()}")
-        except (urllib.error.URLError, OSError) as e:
+        except OSError as e:  # URLError, conexión rechazada o tiempo agotado
             if intento == REINTENTOS:
                 raise RuntimeError(f"{nombre}: {e}")
         time.sleep(intento)

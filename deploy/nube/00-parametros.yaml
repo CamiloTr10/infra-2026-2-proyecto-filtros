@@ -1,0 +1,21 @@
+# Parámetros del servicio en el clúster. Los leen el trabajador (hilos del
+# motor) y el despachador (cadena, lote y concurrencia). Son los mismos valores
+# del despliegue local en deploy/local/docker-compose.yml, para que las cifras
+# de Compose y de GKE se puedan poner lado a lado.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: parametros
+  labels:
+    app.kubernetes.io/part-of: filtros
+data:
+  OMP_NUM_THREADS: "2"          # hilos del motor por réplica
+  PROCESOS_MOTOR: "1"           # una imagen a la vez por réplica
+  FILTROS: "gris,gaussiano,sobel,otsu"
+  CONCURRENCIA: "8"             # peticiones en vuelo del despachador
+  IMAGENES: "64"
+  LADO: "1024"
+  ENTORNO: "nube"
+  # Solo etiqueta la fila del reporte; deploy/nube/medir.sh lo cambia junto
+  # con el número de réplicas.
+  TRABAJADORES: "3"
