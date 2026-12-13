@@ -90,8 +90,15 @@ jobs:
         run: |
           gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
           for componente in trabajador despachador; do
-            docker build -f ${componente}/Dockerfile -t ${REGISTRO}/${componente}:${GITHUB_SHA} .
-            docker push ${REGISTRO}/${componente}:${GITHUB_SHA}
+            imagen=${REGISTRO}/${componente}:${GITHUB_SHA}
+            # Las etiquetas son inmutables: al repetir una corrida, la imagen
+            # de este commit ya está publicada y no se vuelve a subir.
+            if gcloud artifacts docker images describe "$imagen" > /dev/null 2>&1; then
+              echo "$imagen ya existe"
+              continue
+            fi
+            docker build -f ${componente}/Dockerfile -t "$imagen" .
+            docker push "$imagen"
           done
 
       # El clúster se borra cuando termina la medición para no gastar el

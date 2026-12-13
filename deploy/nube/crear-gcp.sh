@@ -82,7 +82,12 @@ gcloud container clusters describe "$cluster" --zone "$zona" > /dev/null 2>&1 ||
         --num-nodes 1 --machine-type e2-standard-8 \
         --disk-type pd-balanced --disk-size 30 \
         --release-channel regular \
-        --enable-ip-alias --enable-private-nodes
+        --enable-ip-alias --enable-private-nodes \
+        --no-enable-master-authorized-networks
+# Un clúster con nodos privados limita por defecto qué IP llegan al plano de
+# control, y los ejecutores de GitHub Actions cambian de IP en cada corrida.
+# Se abre a cualquier IP; entrar sigue exigiendo credenciales de IAM.
+gcloud container clusters update "$cluster" --zone "$zona" --no-enable-master-authorized-networks --quiet > /dev/null
 
 echo "== Escribiendo el proyecto en el flujo de Actions"
 sed -i -e "s/@PROYECTO@/${proyecto}/g" -e "s/@NUMERO_PROYECTO@/${numero}/g" .github/workflows/desplegar.yml
