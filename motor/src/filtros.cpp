@@ -138,11 +138,10 @@ constexpr double K[TAPS] = {1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 
 // Pasada horizontal sobre la fila y: T(x, y) = sum_i k_i I(x + i, y). La
 // imagen intermedia T se guarda en double, sin redondear, como pide el
 // enunciado; así el resultado separable no arrastra un redondeo intermedio.
-void gaussiano_horizontal_fila(const Imagen& e, std::vector<double>& t, int y) {
+void gaussiano_horizontal_fila(const Imagen& e, double* destino, int y) {
     const int w = e.ancho;
     const int c_total = e.canales;
     const unsigned char* fila = fila_de(e, y);
-    double* destino = t.data() + static_cast<std::size_t>(y) * paso_fila(e);
     for (int x = 0; x < w; ++x) {
         // Las cinco columnas de la vecindad, ya recortadas al borde.
         int col[TAPS];
@@ -158,12 +157,8 @@ void gaussiano_horizontal_fila(const Imagen& e, std::vector<double>& t, int y) {
 // Pasada vertical para la fila y de la salida: O(x, y) = redondeo(sum_j k_j
 // T(x, y + j)). Lee cinco filas completas de T, cada una de corrido en x,
 // así que el ciclo interno avanza por memoria contigua.
-void gaussiano_vertical_fila(const std::vector<double>& t, Imagen& s, int y) {
+void gaussiano_vertical_fila(const double* const filas[TAPS], Imagen& s, int y) {
     const std::size_t paso = paso_fila(s);
-    const double* filas[TAPS];
-    for (int j = 0; j < TAPS; ++j) {
-        filas[j] = t.data() + static_cast<std::size_t>(recortar(y + j - RADIO, s.alto)) * paso;
-    }
     unsigned char* destino = fila_de(s, y);
     for (std::size_t k = 0; k < paso; ++k) {
         double suma = 0.0;
@@ -270,24 +265,51 @@ void tabla_umbral(int t, Tabla& tabla) {
 
 Imagen gaussiano_secuencial(const Imagen& e) {
     Imagen s = vacia_como(e, e.canales);
+    const std::size_t paso = paso_fila(e);
     std::vector<double> t(e.datos.size());
-    for (int y = 0; y < e.alto; ++y) gaussiano_horizontal_fila(e, t, y);
-    for (int y = 0; y < e.alto; ++y) gaussiano_vertical_fila(t, s, y);
+    for (int y = 0; y < e.alto; ++y) {
+        gaussiano_horizontal_fila(e, t.data() + static_cast<std::size_t>(y) * paso, y);
+    }
+    for (int y = 0; y < e.alto; ++y) {
+        const double* filas[TAPS];
+        for (int j = 0; j < TAPS; ++j) {
+            filas[j] = t.data() + static_cast<std::size_t>(recortar(y + j - RADIO, e.alto)) * paso;
+        }
+        gaussiano_vertical_fila(filas, s, y);
+    }
     return s;
 }
 
 Imagen gaussiano_paralelo(const Imagen& e) {
     Imagen s = vacia_como(e, e.canales);
-    std::vector<double> t(e.datos.size());
-    // Dos ciclos paralelos, uno por pasada. La barrera implícita al final del
-    // primero es necesaria: la fila y de la pasada vertical lee las filas
-    // y-2 .. y+2 de T, que pueden haber sido escritas por otro hilo.
+    const std::size_t paso = paso_fila(e);
+    // Optimización de localidad: en vez de una imagen intermedia completa en
+    // double (8 veces la imagen, cientos de MB que la pasada vertical vuelve a
+    // leer desde RAM), cada hilo guarda solo las 5 filas horizontales que
+    // necesita, en un anillo que cabe en caché. Las sumas son las mismas y en
+    // el mismo orden, así que la salida es idéntica byte a byte; a cambio, cada
+    // hilo recalcula las 4 filas de borde de su bloque. Ya no hace falta la
+    // barrera entre pasadas: ningún hilo lee filas escritas por otro.
     #pragma omp parallel
     {
+        std::vector<double> anillo(static_cast<std::size_t>(TAPS) * paso);
+        int fila_en_ranura[TAPS] = {-1, -1, -1, -1, -1};
         #pragma omp for schedule(static)
-        for (int y = 0; y < e.alto; ++y) gaussiano_horizontal_fila(e, t, y);
-        #pragma omp for schedule(static)
-        for (int y = 0; y < e.alto; ++y) gaussiano_vertical_fila(t, s, y);
+        for (int y = 0; y < e.alto; ++y) {
+            const double* filas[TAPS];
+            for (int j = 0; j < TAPS; ++j) {
+                // Cinco filas consecutivas caen en cinco ranuras distintas.
+                const int fy = recortar(y + j - RADIO, e.alto);
+                const int ranura = fy % TAPS;
+                double* destino = anillo.data() + static_cast<std::size_t>(ranura) * paso;
+                if (fila_en_ranura[ranura] != fy) {
+                    gaussiano_horizontal_fila(e, destino, fy);
+                    fila_en_ranura[ranura] = fy;
+                }
+                filas[j] = destino;
+            }
+            gaussiano_vertical_fila(filas, s, y);
+        }
     }
     return s;
 }
