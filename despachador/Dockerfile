@@ -22,5 +22,9 @@ COPY despachador/despachar.py /app/despachar.py
 ENV DATOS=/datos \
     GENERADOR=/app/generar \
     PYTHONUNBUFFERED=1
+# El volumen nace con el dueño de /datos en la imagen, así que el usuario sin
+# privilegios puede escribir el lote. En Kubernetes lo asegura fsGroup.
+RUN mkdir -p /datos && chown 65534:65534 /datos
 VOLUME ["/datos"]
+USER 65534
 CMD ["python", "/app/despachar.py"]

@@ -14,3 +14,6 @@ motor/arnes
 # Python y registros temporales del servicio local
 __pycache__/
 deploy/local/registro.txt
+sonar-hallazgos.txt
+.scannerwork/
+deploy/nube/registro.txt

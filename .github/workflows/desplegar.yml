@@ -1,0 +1,139 @@
+# Compila y prueba el motor, construye las imágenes, analiza el código con
+# SonarQube y, en cada cambio que entra a main, publica las imágenes en
+# Artifact Registry con la etiqueta del commit y las despliega en GKE.
+#
+# La autenticación es por federación de identidades de carga de trabajo
+# (Workload Identity Federation): GitHub emite un token OIDC para esta
+# corrida y Google lo cambia por credenciales temporales de la cuenta de
+# servicio "desplegador". No hay llave guardada en ningún lado. Los nombres
+# del proveedor y de la cuenta de servicio de abajo no son credenciales:
+# sin el token que GitHub firma para este repositorio y la rama main, no
+# sirven para nada. Los deja escritos deploy/nube/crear-gcp.sh.
+name: desplegar
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PROYECTO: "@PROYECTO@"
+  NUMERO_PROYECTO: "@NUMERO_PROYECTO@"
+  REGION: us-central1
+  ZONA: us-central1-a
+  CLUSTER: filtros
+  REGISTRO: us-central1-docker.pkg.dev/@PROYECTO@/filtros
+
+jobs:
+  probar:
+    name: Compilar, probar y construir
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # -Wall -Wextra van en el Makefile; las pruebas incluyen la comparación
+      # byte a byte entre la salida secuencial y la paralela con 1 y 8 hilos.
+      - name: Compilar el motor y correr las pruebas
+        run: make -C motor test
+
+      - name: Construir las imágenes
+        run: |
+          docker build -f trabajador/Dockerfile -t trabajador:prueba .
+          docker build -f despachador/Dockerfile -t despachador:prueba .
+
+      - name: Probar el contrato HTTP del trabajador
+        run: IMAGEN_TRABAJADOR=trabajador:prueba bash trabajador/prueba_contrato.sh
+
+  sonarqube:
+    name: Análisis con SonarQube
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Servidor y escáner de SonarQube en contenedores
+        run: |
+          sudo sysctl -w vm.max_map_count=524288
+          bash deploy/sonar/analizar.sh
+
+      - name: Guardar los hallazgos
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-hallazgos
+          path: sonar-hallazgos.txt
+
+  desplegar:
+    name: Publicar y desplegar en GKE
+    needs: probar
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # para pedirle a GitHub el token OIDC de esta corrida
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Autenticarse en Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/${{ env.NUMERO_PROYECTO }}/locations/global/workloadIdentityPools/github/providers/github
+          service_account: desplegador@${{ env.PROYECTO }}.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Publicar las imágenes con la etiqueta del commit
+        run: |
+          gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+          for componente in trabajador despachador; do
+            docker build -f ${componente}/Dockerfile -t ${REGISTRO}/${componente}:${GITHUB_SHA} .
+            docker push ${REGISTRO}/${componente}:${GITHUB_SHA}
+          done
+
+      # El clúster se borra cuando termina la medición para no gastar el
+      # crédito. Sin clúster, el flujo publica las imágenes y no despliega.
+      - name: Revisar que el clúster esté encendido
+        id: cluster
+        run: |
+          if gcloud container clusters describe ${CLUSTER} --zone ${ZONA} --format='value(status)'; then
+            echo "encendido=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::El clúster ${CLUSTER} no existe (se apagó tras la medición): no se despliega."
+            echo "encendido=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Credenciales del clúster
+        if: steps.cluster.outputs.encendido == 'true'
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.ZONA }}
+
+      - name: Aplicar los manifiestos
+        if: steps.cluster.outputs.encendido == 'true'
+        run: |
+          mkdir -p ${RUNNER_TEMP}/nube
+          for f in deploy/nube/*.yaml; do
+            sed -e "s|@REGISTRO@|${REGISTRO}|g" -e "s|@ETIQUETA@|${GITHUB_SHA}|g" "$f" > ${RUNNER_TEMP}/nube/$(basename "$f")
+          done
+          # El pod de un Job no se puede cambiar: se borra el de la corrida anterior.
+          kubectl delete job despachador --ignore-not-found --wait=true
+          kubectl apply -f ${RUNNER_TEMP}/nube/
+          kubectl rollout status deployment/trabajador --timeout=300s
+
+      - name: Evidencia del despliegue
+        if: steps.cluster.outputs.encendido == 'true'
+        run: |
+          kubectl get deployment,pods,service,job,pvc -o wide
+          kubectl get deployment trabajador -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+
+      - name: Esperar el lote del despachador
+        if: steps.cluster.outputs.encendido == 'true'
+        run: |
+          kubectl wait --for=condition=complete job/despachador --timeout=600s || true
+          kubectl logs job/despachador
+          kubectl get job despachador -o jsonpath='{.status.succeeded}' | grep -q 1
