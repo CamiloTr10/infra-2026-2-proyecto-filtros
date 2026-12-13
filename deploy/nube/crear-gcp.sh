@@ -26,7 +26,7 @@ gcloud config set project "$proyecto"
 numero=$(gcloud projects describe "$proyecto" --format='value(projectNumber)')
 
 echo "== APIs"
-gcloud services enable container.googleapis.com artifactregistry.googleapis.com \
+gcloud services enable compute.googleapis.com container.googleapis.com artifactregistry.googleapis.com \
     iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
 
 echo "== Artifact Registry: repositorio filtros con etiquetas inmutables"
@@ -59,6 +59,12 @@ gcloud iam workload-identity-pools providers describe github --location global \
         --attribute-condition "assertion.repository == '${repo_github}' && assertion.ref == 'refs/heads/main'"
 gcloud iam service-accounts add-iam-policy-binding "$sa" --role roles/iam.workloadIdentityUser \
     --member "principalSet://iam.googleapis.com/projects/${numero}/locations/global/workloadIdentityPools/github/attribute.repository/${repo_github}" > /dev/null
+
+echo "== Red VPC"
+# Algunos proyectos (los de organizaciones educativas, por ejemplo) nacen sin
+# la red "default". La creamos en modo automático: una subred por región.
+gcloud compute networks describe default > /dev/null 2>&1 ||
+    gcloud compute networks create default --subnet-mode auto
 
 echo "== Clúster de GKE (zonal, un nodo e2-standard-8; tarda unos 5 minutos)"
 # Un nodo de 8 vCPU alcanza para 3 réplicas de 2 CPU más el despachador. Un
