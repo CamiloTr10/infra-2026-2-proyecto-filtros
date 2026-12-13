@@ -19,12 +19,12 @@ on:
   workflow_dispatch:
 
 env:
-  PROYECTO: "@PROYECTO@"
-  NUMERO_PROYECTO: "@NUMERO_PROYECTO@"
+  PROYECTO: "infra-filtros-22362"
+  NUMERO_PROYECTO: "951278620166"
   REGION: us-central1
   ZONA: us-central1-a
   CLUSTER: filtros
-  REGISTRO: us-central1-docker.pkg.dev/@PROYECTO@/filtros
+  REGISTRO: us-central1-docker.pkg.dev/infra-filtros-22362/filtros
 
 jobs:
   probar:
