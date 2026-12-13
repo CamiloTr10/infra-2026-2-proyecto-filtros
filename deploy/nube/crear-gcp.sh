@@ -45,6 +45,15 @@ gcloud artifacts repositories add-iam-policy-binding filtros --location "$region
 gcloud projects add-iam-policy-binding "$proyecto" --condition None \
     --member "serviceAccount:$sa" --role roles/container.developer > /dev/null
 
+# El nodo descarga las imágenes con la cuenta de servicio por defecto de
+# Compute. En organizaciones que no le dan permisos automáticos (como la de la
+# universidad), hay que darle lectura del repositorio y el rol de nodo de GKE.
+nodo="${numero}-compute@developer.gserviceaccount.com"
+gcloud artifacts repositories add-iam-policy-binding filtros --location "$region" \
+    --member "serviceAccount:$nodo" --role roles/artifactregistry.reader > /dev/null
+gcloud projects add-iam-policy-binding "$proyecto" --condition None \
+    --member "serviceAccount:$nodo" --role roles/container.defaultNodeServiceAccount > /dev/null
+
 echo "== Federación de identidades: GitHub -> Google"
 gcloud iam workload-identity-pools describe github --location global > /dev/null 2>&1 ||
     gcloud iam workload-identity-pools create github --location global \

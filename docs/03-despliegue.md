@@ -146,7 +146,8 @@ lo que corre dentro del clúster está en los manifiestos YAML de
 | Recurso | Dónde se declara | Para qué |
 |---|---|---|
 | Repositorio Docker `filtros` en Artifact Registry (`us-central1`), con `--immutable-tags` | `crear-gcp.sh` | Guarda las imágenes. Con etiquetas inmutables, una etiqueta `${{ github.sha }}` que ya existe no se puede volver a publicar con otro contenido |
-| Clúster zonal `filtros` (`us-central1-a`), un nodo `e2-standard-8` (8 vCPU, 32 GB) | `crear-gcp.sh` | Corre el servicio. Un nodo de 8 vCPU alcanza para tres réplicas de 2 CPU y el despachador |
+| Red `default` en modo automático, con Private Google Access en `us-central1` | `crear-gcp.sh` | El proyecto nació sin red (ver abajo) |
+| Clúster zonal `filtros` (`us-central1-a`), un nodo privado `e2-standard-8` (8 vCPU, 32 GB) | `crear-gcp.sh` | Corre el servicio. Un nodo de 8 vCPU alcanza para tres réplicas de 2 CPU y el despachador |
 | Cuenta de servicio `desplegador` | `crear-gcp.sh` | La identidad del flujo de Actions, con `artifactregistry.writer` solo sobre el repositorio `filtros` y `container.developer` (aplicar objetos de Kubernetes, sin poder crear ni borrar el clúster) |
 | Grupo y proveedor de identidades `github` | `crear-gcp.sh` | La federación con GitHub (sección 3.2) |
 | ConfigMap `parametros` | [`00-parametros.yaml`](../deploy/nube/00-parametros.yaml) | `OMP_NUM_THREADS`, `PROCESOS_MOTOR`, la cadena de filtros, la concurrencia y el tamaño del lote |
@@ -179,6 +180,26 @@ flowchart LR
     S --> T1 & T2 & T3
     J <--> P
 ```
+
+**Tres ajustes por las políticas de la organización.** El proyecto vive en la
+organización de Google Cloud de la universidad, que aplica políticas que un
+proyecto personal no tiene. Las tres aparecieron al crear el clúster y las tres
+quedaron resueltas en `crear-gcp.sh`, no en la consola:
+
+1. El proyecto nació sin la red `default`. El script la crea en modo
+   automático.
+2. La restricción `constraints/compute.vmExternalIpAccess` prohíbe IP públicas
+   en las VM, y el primer intento de crear el nodo falló por eso. El nodo es
+   privado (`--enable-private-nodes`) y la subred tiene Private Google Access,
+   que le deja llegar a Artifact Registry sin IP pública y sin Cloud NAT. Con
+   nodos privados, GKE además limita por defecto qué IP llegan al plano de
+   control; como los ejecutores de Actions cambian de IP en cada corrida, se
+   quitó esa lista (`--no-enable-master-authorized-networks`). Entrar al plano
+   de control sigue exigiendo credenciales de IAM.
+3. La cuenta de servicio por defecto de Compute, con la que el nodo descarga
+   las imágenes, no recibe permisos automáticos en esta organización: los pods
+   quedaron en `ImagePullBackOff` hasta darle `artifactregistry.reader` sobre
+   el repositorio y `container.defaultNodeServiceAccount`.
 
 La arquitectura es la misma de Compose ([01-arquitectura.md](./01-arquitectura.md)):
 el despachador pide siempre a `http://trabajador:8000`, y en el clúster ese
@@ -229,8 +250,45 @@ de crearlo otra vez.
 
 ### 2.5 Evidencia del despliegue
 
-<!-- PENDIENTE (David): pegar la salida de `kubectl get deployment,pods,service,job,pvc -o wide`
-     del paso "Evidencia del despliegue" de la corrida de Actions, o una captura en docs/img/. -->
+Salida del paso *Evidencia del despliegue* de la
+[corrida de Actions](https://github.com/CamiloTr10/infra-2026-2-proyecto-filtros/actions/runs/49064159093)
+que desplegó el commit `66f7bcd` (columnas recortadas):
+
+```console
+$ kubectl get deployment,pods,service,job,pvc -o wide
+NAME                         READY   UP-TO-DATE   AVAILABLE   IMAGES
+deployment.apps/trabajador   3/3     3            3           us-central1-docker.pkg.dev/infra-filtros-22362/filtros/trabajador:66f7bcd80a87fef1ac9211a56e47737d96db3d32
+
+NAME                              READY   STATUS              RESTARTS   IP           NODE
+pod/despachador-bn7t8             0/1     ContainerCreating   0          <none>       gke-filtros-default-pool-4b2ecf57-rt7v
+pod/trabajador-79d65cd65c-86d9m   1/1     Running             0          10.32.0.22   gke-filtros-default-pool-4b2ecf57-rt7v
+pod/trabajador-79d65cd65c-9mmpr   1/1     Running             0          10.32.0.24   gke-filtros-default-pool-4b2ecf57-rt7v
+pod/trabajador-79d65cd65c-zb92z   1/1     Running             0          10.32.0.23   gke-filtros-default-pool-4b2ecf57-rt7v
+
+NAME                 TYPE        CLUSTER-IP       PORT(S)
+service/trabajador   ClusterIP   34.118.234.163   8000/TCP
+
+NAME                    STATUS    COMPLETIONS   IMAGES
+job.batch/despachador   Running   0/1           us-central1-docker.pkg.dev/infra-filtros-22362/filtros/despachador:66f7bcd80a87fef1ac9211a56e47737d96db3d32
+
+NAME                         STATUS   CAPACITY   ACCESS MODES   STORAGECLASS
+persistentvolumeclaim/lote   Bound    2Gi        RWO            standard-rwo
+```
+
+Y el registro del Job que corrió el lote en ese mismo despliegue:
+
+```console
+$ kubectl logs job/despachador
+despachando 64 imágenes a http://trabajador:8000 con 8 en vuelo, filtros=gris,gaussiano,sobel,otsu, trabajadores=3, entorno=nube
+procesadas 64/64 en 1.449 s -> 44.16 imágenes/s
+tiempo del motor por imagen: mediana 50 ms
+  trabajador-79d65cd65c-86d9m: 15 imágenes
+  trabajador-79d65cd65c-9mmpr: 29 imágenes
+  trabajador-79d65cd65c-zb92z: 20 imágenes
+CSV: nube,3,8,64,1.449
+```
+
+Las tres réplicas atendieron peticiones: el Service sí reparte.
 
 ### 2.6 Throughput con una y tres réplicas
 
@@ -242,29 +300,95 @@ lote es el mismo (64 imágenes de 1024x1024, cadena `gris,gaussiano,sobel,otsu`,
 `CONCURRENCIA=8`, `OMP_NUM_THREADS=2` por réplica) y el tiempo va del envío de
 la primera imagen a la llegada de la última.
 
-<!-- PENDIENTE (David): llenar con la salida de `bash deploy/nube/medir.sh`. -->
+**Máquina.** Un nodo `e2-standard-8` de GKE en `us-central1-a`: 8 vCPU
+(4 núcleos físicos con SMT) y 32 GB, compartido por todas las réplicas y el
+despachador. Las filas están en
+[`mediciones/servicio.csv`](../mediciones/servicio.csv) con `entorno=nube`.
+
+| Réplicas | Corridas (s) | Mediana (s) | Throughput (imágenes/s) | Motor por imagen |
+|---|---|---|---|---|
+| 1 | 2,462 · 2,432 · 2,406 · 2,372 · 2,402 | 2,406 | 26,60 | 36–37 ms |
+| 3 | 1,333 · 1,252 · 1,366 · 1,277 · 1,304 | 1,304 | 49,08 | 50–52 ms |
+
+Los cuatro escenarios lado a lado:
 
 | Entorno | Trabajadores | Mediana (s) | Throughput (imágenes/s) |
 |---|---|---|---|
 | Local (Compose) | 1 | 4,314 | 14,84 |
 | Local (Compose) | 4 | 2,155 | 29,70 |
-| GKE | 1 | | |
-| GKE | 3 | | |
+| GKE | 1 | 2,406 | 26,60 |
+| GKE | 3 | 1,304 | 49,08 |
+
+$$\frac{X_3^{\text{GKE}}}{X_1^{\text{GKE}}} = \frac{49{,}08}{26{,}60} \approx 1{,}85$$
+
+**Lectura.** Tres réplicas procesan el lote 1,85 veces más rápido que una, no
+tres veces. La causa es la misma que en local y se ve en `X-Tiempo-Ms`: el
+motor tarda 36 a 37 ms por imagen con una réplica y 50 a 52 ms con tres. Las
+tres réplicas piden 6 de las 8 vCPU del nodo, pero esas 8 vCPU son 4 núcleos
+físicos con SMT: dos réplicas terminan en hilos hermanos del mismo núcleo y
+comparten sus unidades de ejecución y su caché. Con una réplica, en cambio, sus
+dos hilos tienen casi todo el núcleo para ellos. El reparto entre réplicas fue
+parejo (entre 16 y 28 imágenes por réplica en cada corrida), así que la pérdida
+no viene del Service sino del hardware compartido. La dispersión entre corridas
+fue mucho menor que en local (de 2,37 a 2,46 s con una réplica), porque el nodo
+no corre nada más.
+
+Una réplica en GKE es casi el doble de rápida que una en el portátil
+(26,60 contra 14,84 imágenes/s) con la misma unidad de cómputo: 2 hilos
+sobre 2 CPU. Casi toda la diferencia está en el motor: 36 ms por imagen en
+el nodo contra 52 a 72 ms en el portátil. Las dos CPU de GKE son vCPU de un
+servidor que no corre nada más, y en el portátil la réplica comparte la
+máquina virtual de WSL2 con Docker, el despachador y el sistema.
+
+**¿Más hilos por réplica o más réplicas?** Con estas cifras, más réplicas
+conviene mientras haya núcleos físicos libres para ellas: pasar de 1 a 3
+réplicas casi dobló el throughput porque había CPU ociosa en el nodo. Cuando
+las réplicas empiezan a compartir núcleos, cada una se vuelve más lenta (de 37
+a 51 ms por imagen) y el beneficio cae; ahí ya no ayuda ni subir réplicas ni
+subir `OMP_NUM_THREADS`, porque las dos cosas piden el mismo hardware. Dar más
+hilos a una réplica conviene cuando lo que importa es la latencia de una sola
+imagen grande (el speedup del motor en [02-motor.md](./02-motor.md)); para un
+lote de muchas imágenes independientes, como este, repartir imágenes entre
+réplicas no tiene parte secuencial y escala mejor que repartir las filas de una
+imagen entre más hilos.
 
 ### 2.7 Gasto del crédito y apagado
 
-<!-- PENDIENTE (David): gasto tomado del tablero de facturación y la salida de
-     `bash deploy/nube/apagar-gcp.sh` (clústeres, discos y VM vacíos). -->
-
-El clúster se bajó con
+El clúster estuvo encendido de las 03:24 a las 04:29 UTC del 13 de diciembre
+(una hora y cinco minutos): creación, despliegue, medición y apagado en una
+sola sesión. Se bajó con
 [`deploy/nube/apagar-gcp.sh`](../deploy/nube/apagar-gcp.sh), que primero borra
-el PVC (el disco que GKE creó para él no se borra solo con el clúster) y
-después el clúster:
+el Job y el PVC (el disco que GKE creó para el PVC no se borra solo con el
+clúster) y después el clúster:
 
 ```console
-$ kubectl delete pvc lote --wait=true
-$ gcloud container clusters delete filtros --zone us-central1-a --quiet
+$ PROYECTO=infra-filtros-22362 bash deploy/nube/apagar-gcp.sh
+job.batch "despachador" deleted from default namespace
+persistentvolumeclaim "lote" deleted from default namespace
+Deleting cluster filtros...done.
+Deleted [https://container.googleapis.com/v1/projects/infra-filtros-22362/zones/us-central1-a/clusters/filtros].
+== Evidencia del apagado (2026-12-13 04:29 UTC)
+Clústeres:
+Discos:
+Listed 0 items.
+Máquinas virtuales:
+Listed 0 items.
 ```
+
+![Evidencia del apagado](img/apagado.png)
+
+No queda ningún clúster, disco ni máquina virtual. Se conservan el repositorio
+de Artifact Registry (unos 200 MB de imágenes, centavos al mes) y la federación
+de identidades, que no cobran por hora.
+
+**Gasto.** A precio de lista, una hora de `e2-standard-8` en `us-central1`
+cuesta unos 0,27 USD, y un clúster zonal no paga la tarifa de gestión dentro
+del nivel gratuito de GKE, así que el gasto esperado es de menos de 0,50 USD
+de los 150 a 200 del equipo.
+
+<!-- PENDIENTE (David): el tablero de facturación tarda hasta un día en
+     reflejar el uso. Poner aquí la cifra de Facturación > Informes del
+     proyecto infra-filtros-22362 y una captura en docs/img/facturacion.png. -->
 
 ## 3. Despliegue automatizado con GitHub Actions
 
@@ -357,9 +481,32 @@ Por qué esta forma y no la llave de cuenta de servicio:
 
 ### 3.3 Evidencia del *rollout*
 
-<!-- PENDIENTE (David): enlace a la corrida de Actions en main y captura del paso
-     "Aplicar los manifiestos" con `deployment "trabajador" successfully rolled out`
-     y el paso con la imagen desplegada (…/trabajador:<SHA>). -->
+La [corrida de Actions](https://github.com/CamiloTr10/infra-2026-2-proyecto-filtros/actions/runs/49064159093)
+del commit `66f7bcd` en `main` aplicó los manifiestos y esperó el *rollout*:
+
+```console
+us-central1-docker.pkg.dev/infra-filtros-22362/filtros/trabajador:66f7bcd80a87fef1ac9211a56e47737d96db3d32 ya existe
+us-central1-docker.pkg.dev/infra-filtros-22362/filtros/despachador:66f7bcd80a87fef1ac9211a56e47737d96db3d32 ya existe
+job.batch "despachador" deleted from default namespace
+deployment.apps/trabajador unchanged
+service/trabajador unchanged
+persistentvolumeclaim/lote unchanged
+job.batch/despachador created
+deployment "trabajador" successfully rolled out
+```
+
+La imagen desplegada es `trabajador:66f7bcd80a87fef1ac9211a56e47737d96db3d32`,
+el SHA del commit. Las imágenes dicen "ya existe" porque esta es la segunda
+pasada del trabajo: en la primera se publicaron y el *rollout* no terminó,
+porque el nodo todavía no tenía permiso de leer Artifact Registry (sección 2.1).
+
+**Lo que no salió a la primera.** El primer despliegue (commit `9c8c463`) no
+llegó al clúster: el plano de control rechazaba la IP del ejecutor. Al repetir
+esa corrida, `docker push` falló con *cannot update tag … The repository has
+enabled tag immutability*: las etiquetas inmutables hicieron su trabajo, pero
+el flujo no contemplaba repetir una corrida. Desde el commit `66f7bcd` el paso
+de publicación revisa con `gcloud artifacts docker images describe` si la imagen
+del commit ya existe y, si existe, no la vuelve a subir.
 
 ## 4. Calidad de código con SonarQube
 
