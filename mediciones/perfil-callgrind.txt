@@ -1,0 +1,40 @@
+--------------------------------------------------------------------------------
+Profile data file '/tmp/callgrind.out' (creator: callgrind-3.26.0)
+--------------------------------------------------------------------------------
+I1 cache: 
+D1 cache: 
+LL cache: 
+Timerange: Basic block 0 - 29849991
+Trigger: Program termination
+Profiled target:  ./motor/motor gris,gaussiano,sobel,otsu /tmp/perfil.ppm /tmp/perfil.pgm --secuencial (PID 4611, part 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Thresholds:       100
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                   
+--------------------------------------------------------------------------------
+275,558,044 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                    file:function
+--------------------------------------------------------------------------------
+111,201,280 (40.35%)  ???:(anonymous namespace)::gaussiano_horizontal_fila(Imagen const&, std::vector<double, std::allocator<double> >&, int) [clone .isra.0] [/home/sngb/infra-2026-2-proyecto-filtros/motor/motor]
+ 58,824,695 (21.35%)  ???:(anonymous namespace)::gaussiano_vertical_fila(std::vector<double, std::allocator<double> > const&, Imagen&, int) [clone .isra.0] [/home/sngb/infra-2026-2-proyecto-filtros/motor/motor]
+ 47,224,694 (17.14%)  ???:(anonymous namespace)::sobel_fila(Imagen const&, Imagen&, int) [/home/sngb/infra-2026-2-proyecto-filtros/motor/motor]
+ 39,854,127 (14.46%)  ???:gris_secuencial(Imagen const&) [/home/sngb/infra-2026-2-proyecto-filtros/motor/motor]
+  6,310,566 ( 2.29%)  ???:otsu_secuencial(Imagen const&) [/home/sngb/infra-2026-2-proyecto-filtros/motor/motor]
+  5,252,384 ( 1.91%)  ???:histograma_secuencial(Imagen const&) [/home/sngb/infra-2026-2-proyecto-filtros/motor/motor]
+  4,825,299 ( 1.75%)  ./string/../sysdeps/x86_64/multiarch/memset-vec-unaligned-erms.S:__memset_avx2_unaligned_erms [/usr/lib/x86_64-linux-gnu/libc.so.6]
+    536,026 ( 0.19%)  ./elf/./elf/dl-lookup.c:do_lookup_x [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+    507,120 ( 0.18%)  ./elf/../sysdeps/generic/dl-new-hash.h:_dl_lookup_symbol_x
+    182,553 ( 0.07%)  ./elf/./elf/dl-lookup.c:_dl_lookup_symbol_x [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+    148,675 ( 0.05%)  ./elf/./elf/dl-reloc.c:_dl_relocate_object_no_relro [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+    125,668 ( 0.05%)  ./elf/../sysdeps/x86_64/dl-machine.h:_dl_relocate_object_no_relro
+    119,587 ( 0.04%)  ./elf/./elf/dl-lookup.c:check_match [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+    110,187 ( 0.04%)  ./elf/./elf/do-rel.h:_dl_relocate_object_no_relro
+     94,789 ( 0.03%)  ./string/../sysdeps/x86_64/multiarch/../multiarch/strcmp-sse2.S:strcmp [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]

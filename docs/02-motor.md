@@ -60,13 +60,11 @@ la separable:
 HILOS=1 bash motor/bench/medir.sh /tmp/medicion.ppm gaussiano gaussiano_directo
 ```
 
-**Memoria.** $T$ en `double` ocupa 8 bytes por componente. Con la imagen de
-medición de 4096×4096 en color son $4096 \cdot 4096 \cdot 3 \cdot 8 \approx 403$ MB,
-mucho más de lo que cabe en cualquier caché. Esa es la razón de que la pasada
-vertical sea la que castiga la localidad: cada fila de salida lee cinco filas de
-$T$ que ya salieron de la caché cuando la pasada horizontal terminó. Fusionar
-las dos pasadas para que el intermedio quepa en caché es una de las
-optimizaciones de localidad que permite el enunciado.
+**Memoria.** La versión secuencial guarda $T$ completa. En `double` ocupa 8 bytes
+por componente: con la imagen de medición de 4096×4096 en color son
+$4096 \cdot 4096 \cdot 3 \cdot 8 \approx 403$ MB, mucho más de lo que cabe en caché.
+La versión paralela ya no la guarda completa: cada hilo mantiene un anillo con las
+5 filas de $T$ que necesita (ver [Optimización de localidad](#11-optimización-de-localidad)).
 
 ### 2.2 Sobel y magnitud del gradiente
 
@@ -151,7 +149,7 @@ $$
 
 | Filtro | Patrón | Directiva |
 |---|---|---|
-| Gaussiano separable | stencil en dos pasadas | Una región `omp parallel` con dos `omp for schedule(static)` sobre las filas, uno por pasada |
+| Gaussiano separable | stencil en dos pasadas fusionadas | Una región `omp parallel` con un `omp for schedule(static)` sobre las filas y un anillo de 5 filas por hilo |
 | Gaussiano directo 5×5 | stencil | `omp parallel for schedule(static)` sobre las filas |
 | Sobel | stencil | `omp parallel for schedule(static)` sobre las filas |
 | Histograma | reducción | Histograma privado por hilo (`omp for nowait`) y suma final en `omp critical` |
@@ -174,13 +172,10 @@ hay desbalance que corregir con `dynamic` o `guided`, que además pagan una
 sincronización por cada bloque que reparten. `static` da a cada hilo un solo
 bloque contiguo de $H/p$ filas, que es lo mejor para la localidad.
 
-**La barrera del gaussiano.** La fila $y$ de la pasada vertical lee las filas
-$y-2 \dots y+2$ de $T$, que pueden haber sido escritas por otro hilo. La barrera
-implícita al final del primer `omp for` garantiza que toda $T$ está escrita
-antes de empezar la pasada vertical. Las dos pasadas comparten una sola región
-paralela para no crear el equipo de hilos dos veces. Comprobamos que la barrera
-hace falta: al quitarla con `nowait`, la prueba byte a byte falló
-(`difieren en el byte 49167: 30 y 18`) en una de tres corridas con 8 hilos.
+**El gaussiano sin barrera.** Cada hilo calcula en su propio anillo las filas de
+$T$ que lee su pasada vertical, incluidas las 2 de arriba y las 2 de abajo de su
+bloque. Como ningún hilo lee datos escritos por otro, no hace falta una barrera
+entre las dos pasadas. El costo es recalcular esas filas de borde.
 
 **Lo que queda secuencial.** El barrido de los 255 umbrales de Otsu y el armado de
 la tabla de ecualización: son 256 pasos de aritmética frente a $W \cdot H$ píxeles.
@@ -220,14 +215,151 @@ sobre imágenes de 97×61 y 513×257: los cuatro filtros coincidieron byte a byt
 
 ## 5. Máquina de las mediciones
 
+| Componente | Detalle |
+|---|---|
+| Procesador | AMD Ryzen 3 2200G, 4 núcleos físicos, 1 hilo por núcleo (sin SMT) |
+| Memoria visible en WSL | 7,2 GiB de RAM y 2 GiB de swap |
+| Sistema | Ubuntu sobre WSL2 en Windows, kernel 6.6.87.2-microsoft-standard-WSL2 |
+| Compilador | g++ 15.2.0, con `-std=c++17 -O2 -fopenmp` |
+
+Las mediciones se tomaron con las demás aplicaciones cerradas. Como el procesador
+tiene 4 núcleos y 4 hilos, las corridas con 8 hilos ponen dos hilos de OpenMP por
+núcleo (sobresuscripción).
+
 ## 6. Mediciones: tiempo, speedup y eficiencia
+
+Imagen de 4096×4096, con 1, 2, 4 y 8 hilos. Cada caso se corre 5 veces: la primera
+es de calentamiento y se reporta la mediana de las otras 4. No se mide la lectura
+ni la escritura de la imagen. Gaussiano y cadena usan la imagen en color; Sobel y
+Otsu, la imagen en grises. Los datos están en [motor.csv](../mediciones/motor.csv).
+
+$$
+S_p = \frac{T_1}{T_p} \qquad E_p = \frac{S_p}{p}
+$$
+
+| Filtro | Hilos | Mediana (ms) | Speedup | Eficiencia |
+|---|---|---|---|---|
+| Gaussiano | 1 | 534,0 | 1,00 | 1,00 |
+| Gaussiano | 2 | 318,6 | 1,68 | 0,84 |
+| Gaussiano | 4 | 204,7 | 2,61 | 0,65 |
+| Gaussiano | 8 | 212,6 | 2,51 | 0,31 |
+| Sobel | 1 | 108,4 | 1,00 | 1,00 |
+| Sobel | 2 | 68,6 | 1,58 | 0,79 |
+| Sobel | 4 | 49,4 | 2,20 | 0,55 |
+| Sobel | 8 | 55,8 | 1,94 | 0,24 |
+| Otsu | 1 | 62,2 | 1,00 | 1,00 |
+| Otsu | 2 | 52,8 | 1,18 | 0,59 |
+| Otsu | 4 | 40,6 | 1,53 | 0,38 |
+| Otsu | 8 | 41,9 | 1,48 | 0,19 |
+| Cadena completa | 1 | 455,4 | 1,00 | 1,00 |
+| Cadena completa | 2 | 271,8 | 1,68 | 0,84 |
+| Cadena completa | 4 | 177,9 | 2,56 | 0,64 |
+| Cadena completa | 8 | 200,0 | 2,28 | 0,28 |
+
+![Speedup](../mediciones/speedup.png)
+
+Las series `_antes` de la gráfica son las mediciones previas a la optimización de
+la sección 11.
+
+Ningún filtro escala de forma lineal. Son filtros que hacen poco cálculo por byte
+leído, así que los hilos compiten por el acceso a memoria, y crear y sincronizar
+el equipo de hilos pesa más cuanto más corto es el filtro. El mejor resultado se
+alcanza casi siempre con 4 hilos, uno por núcleo. Con 8 no hay más núcleos que
+usar y el cambio entre hilos agrega costo.
 
 ## 7. Gaussiano separable contra directo
 
+Con 1 hilo, la forma directa de 5×5 tardó 1503,5 ms y la separable 534,0 ms: la
+separable es **2,82 veces** más rápida. En multiplicaciones por píxel la relación
+teórica es 25 / 10 = 2,5, pero el tiempo real también depende de las sumas, del
+recorte de bordes y de los accesos a memoria. Antes de la optimización de
+localidad la separable tardaba 953,4 ms y la ventaja era de solo 1,58 veces: la
+imagen intermedia completa desperdiciaba buena parte del ahorro de operaciones.
+Las dos formas dan la misma imagen byte a byte (lo comprueban las pruebas).
+
 ## 8. Histograma compartido contra privado
+
+| Hilos | Otsu privado (ms) | Otsu compartido (ms) | Compartido / privado |
+|---|---|---|---|
+| 1 | 62,2 | 138,4 | 2,23 |
+| 2 | 52,8 | 94,3 | 1,79 |
+| 4 | 40,6 | 83,2 | 2,05 |
+| 8 | 41,9 | 86,5 | 2,06 |
+
+El histograma privado es más rápido en todos los casos. Ya con 1 hilo la versión
+compartida tarda más del doble, que es el costo de hacer una operación atómica por
+píxel. Con varios hilos, además, todos compiten por los mismos 256 contadores y
+sus líneas de caché. El speedup de la versión compartida parece parecido o mejor,
+pero parte de un tiempo base mucho peor. La privada solo sincroniza al final, con
+256 sumas por hilo.
 
 ## 9. Fracción secuencial de Otsu (Ley de Amdahl)
 
+La fracción secuencial experimental de Karp-Flatt es
+
+$$
+f = \frac{1/S_p - 1/p}{1 - 1/p}
+$$
+
+| Hilos | Speedup de Otsu | f |
+|---|---|---|
+| 2 | 1,18 | 0,698 |
+| 4 | 1,53 | 0,536 |
+| 8 | 1,48 | 0,627 |
+
+Con $f = 0{,}536$ (4 hilos), la Ley de Amdahl $S_p = 1 / (f + (1 - f)/p)$ da un
+techo de $S_{max} = 1/f \approx 1{,}87$.
+
+Esa $f$ no corresponde solo al código secuencial. El barrido de los 255 umbrales
+es un trabajo muy pequeño frente a los millones de píxeles. La métrica también
+absorbe el costo de crear las regiones paralelas y la competencia por memoria,
+que pesan mucho en un filtro de apenas 62 ms. Que $f$ cambie con el número de
+hilos es señal de esa sobrecarga.
+
 ## 10. Perfilado
 
+Se usó `callgrind` sobre la cadena completa, en secuencial, con una imagen de
+1024×1024, antes de optimizar:
+
+```bash
+valgrind --tool=callgrind --callgrind-out-file=/tmp/callgrind.out ./motor/motor gris,gaussiano,sobel,otsu /tmp/perfil.ppm /tmp/perfil.pgm --secuencial
+```
+
+| Función | Instrucciones ejecutadas |
+|---|---|
+| `gaussiano_horizontal_fila` | 40,35 % |
+| `gaussiano_vertical_fila` | 21,35 % |
+| `sobel_fila` | 17,14 % |
+| `gris_secuencial` | 14,46 % |
+| `otsu_secuencial` | 2,29 % |
+
+El gaussiano suma 61,7 % de las instrucciones, por eso fue el filtro elegido para
+optimizar. Perfiles completos: [antes](../mediciones/perfil-callgrind.txt) y
+[después](../mediciones/perfil-callgrind-despues.txt).
+
 ## 11. Optimización de localidad
+
+El gaussiano era el filtro más costoso y escalaba poco: con 4 hilos llegaba a un
+speedup de 1,58 y con 8 no mejoraba. La versión original escribía una imagen
+intermedia en `double` de unos 403 MB y después la volvía a leer desde RAM en la
+pasada vertical.
+
+Ahora cada hilo guarda solo las 5 filas horizontales que necesita, en un anillo de
+unos 480 KB (imagen en color), y hace la pasada vertical apenas las tiene. A
+cambio recalcula las filas de borde de su bloque.
+
+| Caso | Hilos | Antes (ms) | Después (ms) | Mejora |
+|---|---|---|---|---|
+| Gaussiano | 1 | 953,4 | 534,0 | 1,79× |
+| Gaussiano | 2 | 723,6 | 318,6 | 2,27× |
+| Gaussiano | 4 | 604,4 | 204,7 | 2,95× |
+| Gaussiano | 8 | 610,6 | 212,6 | 2,87× |
+| Cadena completa | 1 | 597,9 | 455,4 | 1,31× |
+| Cadena completa | 2 | 410,5 | 271,8 | 1,51× |
+| Cadena completa | 4 | 332,5 | 177,9 | 1,87× |
+| Cadena completa | 8 | 343,6 | 200,0 | 1,72× |
+
+El total de instrucciones casi no cambió (de 275,6 a 268,2 millones en el perfil),
+pero el tiempo bajó mucho: la ganancia viene del uso de la memoria y no de hacer
+menos cálculo. El speedup del gaussiano con 4 hilos subió de 1,58 a 2,61. La salida
+sigue siendo idéntica byte a byte (`make -C motor test`).
