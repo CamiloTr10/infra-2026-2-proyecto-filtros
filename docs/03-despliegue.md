@@ -381,14 +381,25 @@ No queda ningún clúster, disco ni máquina virtual. Se conservan el repositori
 de Artifact Registry (unos 200 MB de imágenes, centavos al mes) y la federación
 de identidades, que no cobran por hora.
 
-**Gasto.** A precio de lista, una hora de `e2-standard-8` en `us-central1`
-cuesta unos 0,27 USD, y un clúster zonal no paga la tarifa de gestión dentro
-del nivel gratuito de GKE, así que el gasto esperado es de menos de 0,50 USD
-de los 150 a 200 del equipo.
+**Gasto.** El tablero de facturación del proyecto `infra-filtros-22362`
+(Facturación → Informes, período de cargo del 11 al 13 de diciembre de 2026)
+reporta un costo por uso de **0,36 USD**, cubierto por completo con el crédito
+del curso: el subtotal a pagar es 0,00 USD.
 
-<!-- PENDIENTE (David): el tablero de facturación tarda hasta un día en
-     reflejar el uso. Poner aquí la cifra de Facturación > Informes del
-     proyecto infra-filtros-22362 y una captura en docs/img/facturacion.png. -->
+| Servicio | Costo por uso | Crédito | Subtotal |
+|---|---|---|---|
+| Compute Engine (el nodo `e2-standard-8` y su disco) | 0,24 USD | −0,24 USD | 0,00 USD |
+| Kubernetes Engine | 0,10 USD | −0,10 USD | 0,00 USD |
+| Networking | 0,02 USD | −0,02 USD | 0,00 USD |
+| Cloud Monitoring | 0,00 USD | 0,00 USD | 0,00 USD |
+| **Total** | **0,36 USD** | **−0,36 USD** | **0,00 USD** |
+
+Coincide con lo esperado a precio de lista: una hora de `e2-standard-8` en
+`us-central1` cuesta unos 0,27 USD. Es menos del 0,25 % de los 150 a 200 USD
+de crédito del equipo, porque el clúster se creó, se midió y se apagó en una
+sola sesión de una hora.
+
+![Facturación del proyecto](img/facturacion.png)
 
 ## 3. Despliegue automatizado con GitHub Actions
 
