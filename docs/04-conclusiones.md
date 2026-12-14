@@ -41,6 +41,24 @@ siempre que queden núcleos libres o se agreguen nodos.
 - La nube se midió con un solo nodo de GKE.
 - El lote del servicio repite la misma imagen.
 
+## Qué se intentó y no funcionó
+
+- **Más hilos que núcleos.** Con 8 hilos ningún filtro mejoró frente a 4 en la
+  máquina del motor (4 núcleos sin SMT): la cadena pasó de 177,9 a 200,0 ms y el
+  gaussiano de 204,7 a 212,6 ms. La sobresuscripción solo agrega cambios de
+  contexto.
+- **El histograma compartido con `atomic`.** Es correcto, pero fue más del doble
+  de lento que el privado en todos los casos, incluso con 1 hilo (138,4 contra
+  62,2 ms), por el costo de una operación atómica por píxel.
+- **La primera medición del servicio local**, sin corrida de calentamiento,
+  salió ruidosa: la primera corrida con 1 trabajador tardó 8,9 s y las
+  siguientes entre 4 y 5 s. Se descartó y se repitió con una corrida de
+  calentamiento y cinco corridas por escenario.
+- **El primer despliegue automatizado falló** porque las políticas del proyecto
+  de Google Cloud de la universidad no permiten IP externas en los nodos y el
+  proyecto no traía la red por defecto. Se corrigió en `crear-gcp.sh`, como
+  explica [03-despliegue.md](03-despliegue.md).
+
 ## Qué haríamos distinto
 
 - Medir el servicio con el motor ya optimizado.
